@@ -43,6 +43,14 @@ export interface ImageBlock {
   lineHeight: number;
   /** User size adjustment, 1 = standard text size. */
   scale: number;
+  /** How much the server enlarged this screenshot when it cleaned it (its HD
+   * pass, server/ink.ts); 1 when it did not. A pixel here is 1/hd of a pixel
+   * of the screenshot as it was taken. */
+  hd?: number;
+  /** The lettering's typical pen-stroke thickness, in px of the screenshot as
+   * it was taken (src/library/ink.ts strokeOf): its size, whichever letters
+   * it has. */
+  stroke?: number;
   /** Fixed width in pt (used by fixed full-page content instead of line-height sizing). */
   fixedWidthPt?: number;
   format?: 'png' | 'svg';
@@ -395,16 +403,20 @@ export interface MediaMeta {
   opening?: { x: number; y: number; w: number; h: number };
   openingImage?: boolean;
   continues?: boolean;
+  /** The HD pass's enlargement of the cleaned source (a block's `hd`). */
+  scale?: number;
+  stroke?: number;
 }
 
 /** The fields of a screenshot's metadata that an image block carries (and
  * takes again when the screenshot is cleaned anew). The server keeps these
  * and a few of its own (server/store.ts META_KEYS). */
-export const BLOCK_GEOMETRY = ['rev', 'width', 'height', 'bands', 'lineHeight', 'format', 'regions', 'suggestedName', 'warnings', 'opening', 'openingImage', 'continues'] as const;
-export type BlockGeometry = Pick<ImageBlock, 'mediaId' | (typeof BLOCK_GEOMETRY)[number]>;
+export const BLOCK_GEOMETRY = ['rev', 'width', 'height', 'bands', 'lineHeight', 'format', 'regions', 'suggestedName', 'warnings', 'opening', 'openingImage', 'continues', 'stroke'] as const;
+export type BlockGeometry = Pick<ImageBlock, 'mediaId' | 'hd' | (typeof BLOCK_GEOMETRY)[number]>;
 export function blockGeometry(m: MediaMeta): BlockGeometry {
   const out: Record<string, unknown> = { mediaId: m.id };
   for (const key of BLOCK_GEOMETRY) out[key] = m[key];
+  out.hd = m.scale && m.scale > 0 ? m.scale : 1;
   return out as BlockGeometry;
 }
 

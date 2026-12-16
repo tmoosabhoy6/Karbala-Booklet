@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import type { MadeVerse, WorkerRequest } from './worker';
 import type { Analysis } from './analyze';
-import { readFile, writeFile, zhKey } from './store';
+import { readFile, writeFile, zhExtraKey, zhKey } from './store';
 
 export type { MadeVerse } from './worker';
 
@@ -61,14 +61,18 @@ export function useLocalStatus() {
 }
 
 /** The library's own version (public/library/index.json). */
-let info: Promise<{ sha: string; build: string }> | null = null;
-const libraryInfo = () => (info ??= fetch('/library/index.json').then((r) => r.json()).then((j: { sha: string; build?: string }) => ({ sha: j.sha, build: j.build ?? j.sha })).catch((e) => { info = null; throw e; }));
+let info: Promise<{ sha: string; build: string; extra?: string }> | null = null;
+const libraryInfo = () => (info ??= fetch('/library/index.json').then((r) => r.json()).then((j: { sha: string; build?: string; extra?: string }) => ({ sha: j.sha, build: j.build ?? j.sha, extra: j.extra })).catch((e) => { info = null; throw e; }));
+/** This device's copies of the library's PDFs: the Zikre Husain PDF and, when
+ * the library has one, its second PDF (`extra`: kalams in other lettering). */
+const haveZh = async ({ sha, extra }: { sha: string; extra?: string }) =>
+  !!(await readFile(zhKey(sha)).catch(() => undefined)) && (!extra || !!(await readFile(zhExtraKey(extra)).catch(() => undefined)));
 
-/** Download the PDF once into this device's storage, with progress. */
-async function downloadZh(sha: string): Promise<void> {
-  if (await readFile(zhKey(sha)).catch(() => undefined)) return;
+/** Download a library PDF once into this device's storage, with progress. */
+async function downloadZh(key: string, url: string): Promise<void> {
+  if (await readFile(key).catch(() => undefined)) return;
   setStatus({ state: 'downloading', loaded: 0 });
-  const res = await fetch(`/api/library/source.pdf?v=${sha}`);
+  const res = await fetch(url);
   if (!res.ok || !res.body) throw new Error('The Zikre Husain PDF could not be downloaded.');
   const total = Number(res.headers.get('Content-Length')) || undefined;
   const reader = res.body.getReader();
@@ -81,7 +85,7 @@ async function downloadZh(sha: string): Promise<void> {
     loaded += value.length;
     if (loaded - shown > 256 * 1024) { shown = loaded; setStatus({ state: 'downloading', loaded, total }); }
   }
-  await writeFile(zhKey(sha), new Blob(parts as BlobPart[], { type: 'application/pdf' }));
+  await writeFile(key, new Blob(parts as BlobPart[], { type: 'application/pdf' }));
   // Ask the browser not to clear it when space runs low.
   void navigator.storage?.persist?.().catch(() => undefined);
 }
@@ -92,8 +96,9 @@ export function openZh(): Promise<void> {
   if (!supported) return Promise.reject(new Error('This browser cannot render the library itself.'));
   return zhReady ??= (async () => {
     try {
-      const { sha, build } = await libraryInfo();
-      await downloadZh(sha);
+      const { sha, build, extra } = await libraryInfo();
+      await downloadZh(zhKey(sha), `/api/library/source.pdf?v=${sha}`);
+      if (extra) await downloadZh(zhExtraKey(extra), `/api/library/extra.pdf?v=${extra}`);
       setStatus({ state: 'opening' });
       await call({ type: 'open', source: 'zh', file: zhKey(sha), geometry: `/api/library/geometry?v=${build}` });
       setStatus({ state: 'ready' });
@@ -112,7 +117,7 @@ export function prefetchZh() {
   if (!supported) return;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   if ((navigator as any).connection?.saveData) return;
-  const start = () => void libraryInfo().then(({ sha }) => readFile(zhKey(sha))).then((have) => (have ? undefined : openZh())).catch(() => undefined);
+  const start = () => void libraryInfo().then(haveZh).then((have) => (have ? undefined : openZh())).catch(() => undefined);
   if ('requestIdleCallback' in window) requestIdleCallback(start, { timeout: 8000 }); else setTimeout(start, 3000);
 }
 
@@ -165,8 +170,7 @@ export async function pageUrl(page: number, width: number, height: number): Prom
 async function zhUsable(): Promise<boolean> {
   if (zhLocal()) return true;
   if (!supported || status.state === 'downloading' || status.state === 'failed') return false;
-  const { sha } = await libraryInfo();
-  if (!(await readFile(zhKey(sha)).catch(() => undefined))) return false;
+  if (!(await haveZh(await libraryInfo()))) return false;
   return openZh().then(() => true, () => false);
 }
 /** The library build the local geometry belongs to. */

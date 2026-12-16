@@ -4,11 +4,11 @@
 // the server, and verse images are cleaned here with the same code the server
 // uses (src/library/ink.ts), so the server only stores the finished files.
 import { analyzePdf } from './analyze';
-import { blockOf, blockRequest, inkBounds, layout, pageRequest, planIds, previewRequest, spanOf, type Library, type RenderRequest } from './geometry';
+import { blockOf, blockRequest, inkBounds, joinedDocument, layout, pageRequest, planIds, previewRequest, spanOf, type Library, type RenderRequest } from './geometry';
 import { cleanPixels, type InkGeometry } from './ink';
 import { encodePng } from './png';
 import { renderPixels } from './render';
-import { readFile, readMeta } from './store';
+import { readFile, readMeta, zhExtraKey } from './store';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -46,8 +46,13 @@ function open(source: string, file: string, geometry?: string): Promise<Source> 
       ]);
       if (!blob) throw new Error('This PDF is not on this device yet.');
       if (!lib) throw new Error('This PDF has not been read yet.');
-      const doc = m.Document.openDocument(new Uint8Array(await blob.arrayBuffer()), 'application/pdf');
-      return { lib, doc };
+      const openPdf = async (b: Blob) => m.Document.openDocument(new Uint8Array(await b.arrayBuffer()), 'application/pdf');
+      const doc = await openPdf(blob);
+      if (!lib.extra) return { lib, doc };
+      // The library's second PDF, already on this device too (client.ts openZh).
+      const extra = await readFile(zhExtraKey(lib.extra.sha));
+      if (!extra) throw new Error('This PDF is not on this device yet.');
+      return { lib, doc: joinedDocument(doc, await openPdf(extra), lib.extra.first) };
     })();
     s.catch(() => sources.delete(source));
     sources.set(source, s);

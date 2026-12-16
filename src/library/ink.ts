@@ -4,7 +4,7 @@
 // screenshots with it (server/ink.ts), and the browser cleans the verses it
 // renders from a PDF (src/library/worker.ts), so both make the same image.
 
-export const PROCESSOR_VERSION = 11;
+export const PROCESSOR_VERSION = 12;
 /** Fihrist navy (#3a456a): opening words are delivered already coloured. */
 const NAVY = [58, 69, 106];
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -20,6 +20,11 @@ export interface InkGeometry {
   warnings: string[];
   /** How much the server's HD pass enlarged the cleaned source (server/ink.ts). */
   scale?: number;
+  /** The lettering's typical pen-stroke thickness, in px of the source as it
+   * was cleaned (before any HD enlargement). It follows the lettering's size
+   * whichever letters a verse has, so screenshots of single verses are sized
+   * alike by it (src/booklet/paginate.ts kalamImageScales). */
+  stroke?: number;
   /** What OCR found, in the source's own pixels: kept, so cleaning the same
    * source again (an edit, a newer cleaner) never runs OCR again. */
   ocr?: Recognized;
@@ -121,6 +126,46 @@ export function findBands(alpha: Uint8Array, W: number, H: number, attachMarks =
     if (last && band[0] <= last[1]) last[1] = Math.max(last[1], band[1]); else merged.push(band);
   }
   return merged;
+}
+/** Typical pen-stroke thickness in px: for every inked pixel, the ink across
+ * it sideways and up-and-down (summed coverage, so soft edges count for what
+ * they cover), whichever is less; then the typical value over all the ink. */
+export function strokeOf(alpha: Uint8Array, W: number, H: number): number {
+  const across = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (alpha[y * W + x] <= 25) continue;
+      let end = x, mass = 0;
+      while (end < W && alpha[y * W + end] > 25) mass += alpha[y * W + end++];
+      across.fill(mass / 255, y * W + x, y * W + end);
+      x = end;
+    }
+  }
+  // Thickness in sixteenths of a pixel, weighted by coverage.
+  const histogram = new Float64Array(1024);
+  let total = 0;
+  for (let x = 0; x < W; x++) {
+    for (let y = 0; y < H; y++) {
+      if (alpha[y * W + x] <= 25) continue;
+      let end = y, mass = 0;
+      while (end < H && alpha[end * W + x] > 25) mass += alpha[end++ * W + x];
+      for (let k = y; k < end; k++) {
+        const a = alpha[k * W + x];
+        histogram[Math.min(1023, Math.round(Math.min(across[k * W + x], mass / 255) * 16))] += a;
+        total += a;
+      }
+      y = end;
+    }
+  }
+  // The middle half's mean: steadier than the median where strokes are only
+  // two or three pixels thick.
+  let seen = 0, sum = 0, weight = 0;
+  for (let i = 0; i < histogram.length; i++) {
+    const part = Math.min(seen + histogram[i], total * 0.75) - Math.max(seen, total * 0.25);
+    if (part > 0) { sum += part * i; weight += part; }
+    seen += histogram[i];
+  }
+  return weight ? Math.round((sum / weight / 16) * 1000) / 1000 : 0;
 }
 /** Vertical ink mass centre of rows [a, b). */
 function centre(alpha: Uint8Array, W: number, a: number, b: number) {
@@ -290,6 +335,53 @@ function removeMarginMarks(alpha: Uint8Array, colors: Uint8Array, W: number, H: 
     if (badge || between) clear(c, alpha);
   }
 }
+/**
+ * Stanza badges that print: a numbered star or frame beside a stanza, taller
+ * than a line and set between two of its rows (Kufa ma ek roz in a PDF added
+ * in the editor). Read with the lettering, a badge joined the rows beside it
+ * into one tall band, or made rows of its own, and the stanzas came apart
+ * with uneven gaps. Rows are measured without these (cleanPixels); the image
+ * keeps them. A badge is a small group of marks, about as wide as it is tall,
+ * taller than any row of lettering, outermost on its side with clear paper
+ * between it and the lettering beside it.
+ */
+function sideBadges(alpha: Uint8Array, W: number, H: number): Rect[] {
+  const { comps } = components(alpha, W, H);
+  if (comps.length < 3) return [];
+  const T = lowerMedian(findBands(alpha, W, H).map(([a, b]) => b - a).filter((h) => h >= 4));
+  // Marks of one badge (its frame, the number in it) lie in or by one another.
+  const parent = comps.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const order = comps.map((_, i) => i).sort((a, b) => comps[a].x0 - comps[b].x0);
+  for (let i = 0; i < order.length; i++) {
+    const a = comps[order[i]];
+    for (let j = i + 1; j < order.length && comps[order[j]].x0 <= a.x1 + T * 0.3; j++) {
+      const b = comps[order[j]];
+      if (a.y0 <= b.y1 + T * 0.15 && b.y0 <= a.y1 + T * 0.15) parent[find(order[i])] = find(order[j]);
+    }
+  }
+  const clusters = new Map<number, { x0: number; y0: number; x1: number; y1: number; ids: Set<number> }>();
+  comps.forEach((c, i) => {
+    const k = clusters.get(find(i));
+    if (!k) clusters.set(find(i), { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1, ids: new Set([i]) });
+    else { k.x0 = Math.min(k.x0, c.x0); k.x1 = Math.max(k.x1, c.x1); k.y0 = Math.min(k.y0, c.y0); k.y1 = Math.max(k.y1, c.y1); k.ids.add(i); }
+  });
+  const out: Rect[] = [];
+  for (const c of clusters.values()) {
+    const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1;
+    if (c.ids.size > 6 || h <= T * 1.25 || h > T * 3.5 || w > T * 3.5 || w / h < 0.4 || w / h > 2.5) continue;
+    let left = -Infinity, right = Infinity, clear = true;
+    for (const [i, o] of comps.entries()) {
+      if (c.ids.has(i) || o.y1 < c.y0 || o.y0 > c.y1) continue;
+      if (o.x1 < c.x0) left = Math.max(left, o.x1);
+      else if (o.x0 > c.x1) right = Math.min(right, o.x0);
+      else { clear = false; break; }
+    }
+    // Lettering on one side only, a clear gap away.
+    if (clear && ((left === -Infinity && right !== Infinity && right - c.x1 >= T * 0.45) || (right === Infinity && left !== -Infinity && c.x0 - left >= T * 0.45))) out.push({ x: c.x0 - 2, y: c.y0 - 2, w: w + 4, h: h + 4 });
+  }
+  return out;
+}
 /** A band far taller than its neighbours is two rows touching (often through
  * a mark between them). Split it at a clear valley rather than treating it as
  * one huge line. */
@@ -369,8 +461,18 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
     });
   }
   if (edits.autoClean !== false && options.marks !== false && W * H <= 12_000_000) removeMarginMarks(alpha, colors, W, H);
+  // The lettering alone, for measuring rows: badges beside stanzas print,
+  // but are not rows and must not join the rows they stand beside.
+  const badges = edits.autoClean !== false && options.marks !== false && W * H <= 12_000_000 ? sideBadges(alpha, W, H) : [];
+  let lines = alpha;
+  const measureWithoutBadges = () => {
+    if (!badges.length) return void (lines = alpha);
+    lines = alpha.slice();
+    for (const r of badges) erase(lines, W, H, r);
+  };
+  measureWithoutBadges();
   const warnings: string[] = [];
-  let bands = findBands(alpha, W, H);
+  let bands = findBands(lines, W, H);
   const typical = median(bands.map(([a, b]) => b - a));
   /** The ink inside `r` (default: all of it) as RGBA; `white` flattens it
    * onto white for OCR. */
@@ -408,7 +510,8 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
     console.error('Index recognition unavailable:', error);
     warnings.push('Automatic page-number detection was unavailable. Check for screenshot page numbers.');
   }
-  bands = splitMergedRows(alpha, W, findBands(alpha, W, H));
+  measureWithoutBadges(); // page numbers found by OCR are gone from the ink now
+  bands = splitMergedRows(lines, W, findBands(lines, W, H));
   // Row detection controls pagination, not which pixels are allowed to exist.
   // Erasing everything outside detected rows destroyed isolated Urdu dots.
   const bounds = box(alpha, W, H);
@@ -418,13 +521,13 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
   const image = makeImage(false, t);
   // A band split at an empty valley can keep no ink of its own: not a row.
   const finalBands = bands.map(([a, b]) => [Math.max(0, a - t.y), Math.min(t.h, b - t.y)] as [number, number])
-    .filter(([a, b]) => b > a && box(alpha, W, H, a + t.y, b + t.y));
+    .filter(([a, b]) => b > a && box(lines, W, H, a + t.y, b + t.y));
   // Ink too thin for any row (a lone hairline): nothing that prints as a verse.
   if (!finalBands.length) throw new Error('No complete text found. Try a screenshot containing a complete verse.');
   // Stanza breaks come only from the source's own spacing: a baseline pitch
   // clearly above the screenshot's normal line pitch. Uniformly spaced rows
   // stay one group; rows are never paired up artificially.
-  const centres = finalBands.map(([a, b]) => centre(alpha, W, a + t.y, b + t.y) - t.y);
+  const centres = finalBands.map(([a, b]) => centre(lines, W, a + t.y, b + t.y) - t.y);
   const pitches = centres.slice(1).map((c, i) => c - centres[i]);
   const sortedPitches = [...pitches].sort((p, q) => p - q);
   const basePitch = pitches.length >= 2 ? sortedPitches[Math.floor((sortedPitches.length - 1) / 4)] : Infinity;
@@ -432,7 +535,7 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
   // A stroke thinner than the row test (the 2px tail of a Nastaliq م) still
   // belongs to its row: the row's edges reach over any ink touching them, at
   // most halfway to the next row, so the printed crop never cuts it off.
-  const inkAt = (y: number) => { for (let x = 0; x < t.w; x++) if (alpha[(y + t.y) * W + x + t.x] > 55) return true; return false; };
+  const inkAt = (y: number) => { for (let x = 0; x < t.w; x++) if (lines[(y + t.y) * W + x + t.x] > 55) return true; return false; };
   const reach = (i: number): [number, number] => {
     let [a, b] = finalBands[i];
     const above = i ? Math.ceil((finalBands[i - 1][1] + a) / 2) : 0, below = i + 1 < finalBands.length ? Math.floor((b + finalBands[i + 1][0]) / 2) : t.h;
@@ -443,7 +546,7 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
   const regions = finalBands.map(([core0, core1], i): Region => {
     if (i && pitches[i - 1] > basePitch * 1.25) group++;
     const [a, b] = reach(i);
-    const ink = box(alpha, W, H, a + t.y, b + t.y)!;
+    const ink = box(lines, W, H, a + t.y, b + t.y)!;
     const previous = finalBands[i - 1], next = finalBands[i + 1];
     const y = Math.max(0, a - padding, previous ? Math.ceil((previous[1] + a) / 2) : 0);
     const end = Math.min(t.h, b + padding, next ? Math.floor((b + next[0]) / 2) : t.h);
@@ -463,7 +566,7 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
   let run = -1;
   for (let x = first.x; x <= first.x + first.w; x++) {
     let ink = 0;
-    if (x < first.x + first.w) for (let y = first.y; y < first.y + first.h; y++) if (alpha[(y + t.y) * W + x + t.x] > 55) ink++;
+    if (x < first.x + first.w) for (let y = first.y; y < first.y + first.h; y++) if (lines[(y + t.y) * W + x + t.x] > 55) ink++;
     if (ink && run < 0) run = x;
     if (!ink && run >= 0) { columns.push([run, x]); run = -1; }
   }
@@ -486,6 +589,6 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
   }
   const openingImage: Pixels = { data: navy, width: ow, height: oh, channels: 4 };
   if (median(finalBands.map(([a, b]) => b - a)) < 20) warnings.push('Low-resolution source: a larger original screenshot or PDF will print more clearly.');
-  return { width: t.w, height: t.h, bands: finalBands, lineHeight: median(finalBands.map(([a, b]) => b - a)), regions, opening: { x: ox, y: oy, w: ow, h: oh }, suggestedName, recognitionConfidence, warnings, image, openingImage, ...(ocr ? { ocr } : {}) };
+  return { width: t.w, height: t.h, bands: finalBands, lineHeight: median(finalBands.map(([a, b]) => b - a)), regions, opening: { x: ox, y: oy, w: ow, h: oh }, suggestedName, recognitionConfidence, warnings, stroke: strokeOf(alpha, W, H), image, openingImage, ...(ocr ? { ocr } : {}) };
 }
 

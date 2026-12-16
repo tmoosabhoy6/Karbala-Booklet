@@ -24,7 +24,19 @@ export interface Marks { w?: number[][]; z?: number[][]; t?: [number, number, nu
  * `x`: the horizontal span every verse image covers, in points.
  * `an`: for a PDF added in the editor, the version of src/library/analyze.ts
  * that read it (an older reading is read again). */
-export interface Library { v: number; source: string; sha: string; build?: string; x?: [number, number]; kalams: LibraryKalam[]; marks: Record<string, Marks>; an?: number }
+export interface Library { v: number; source: string; sha: string; build?: string; x?: [number, number]; kalams: LibraryKalam[]; marks: Record<string, Marks>; an?: number; extra?: ExtraSource }
+/** A second PDF the library renders from (tools/build_additions.py): kalams in
+ * other lettering than the main PDF's, and kalams it does not have. Its pages
+ * are numbered on from the main PDF's: page `first` is its first page. */
+export interface ExtraSource { source: string; sha: string; first: number }
+
+/** The library's PDFs as one document: pages from `first` on are `extra`'s.
+ * (server/library.ts has its own copy of this for its worker thread.) */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const joinedDocument = (main: any, extra: any, first: number) => ({
+  loadPage: (n: number) => (n >= first ? extra.loadPage(n - first) : main.loadPage(n)),
+  destroy: () => { main.destroy?.(); extra.destroy?.(); },
+});
 
 /** Library media ids: lib<version>-<kalam>-<verses>-<block>, e.g. lib3-0-0t9_12-0.
  * Everything about the image follows from the id, so a server that lost the

@@ -95,6 +95,32 @@ try {
   assert.deepEqual(made.regions, meta.regions, 'Same rows and stanzas.');
   step('device-made verse is pixel-identical to the server-made one');
 
+  // 3b. Kalams the library takes from its second PDF (additions.pdf): found
+  // by search like any other, previews and verses made on the device, the
+  // same pixels as the server's. Husaina Ya Husaina Ya Husaina is not in
+  // Zikre Husain at all; Fulk al-Husain is, in other lettering.
+  const seen: string[] = [src];
+  for (const [typed, title, count] of [['husaina ya husaina ya', 'Husaina Ya Husaina Ya Husaina', 40], ['fulkul husain', 'Fulk al-Husain bi Karbala', 52]] as const) {
+    await search.fill(typed);
+    await page.locator('.lib-results li', { hasText: title }).first().click();
+    await page.waitForSelector('.verse-list li');
+    assert.equal(await page.locator('.verse-list li').count(), count, `${title}: ${count} verses`);
+    await page.waitForFunction(() => document.querySelector('.verse-list img')?.getAttribute('src')?.startsWith('blob:'), null, { timeout: 30_000 });
+    const thumbs = () => page.locator('.kalam img.thumb[src*="/media/lib4-"]').evaluateAll((imgs) => imgs.map((i) => (i as HTMLImageElement).getAttribute('src')!));
+    seen.push(...await thumbs());
+    await page.locator('.verse-list li').nth(1).click();
+    await page.locator('.verse-foot .primary').click();
+    let added: string | undefined;
+    for (let i = 0; i < 600 && !added; i++) { added = (await thumbs()).find((u) => !seen.includes(u)); if (!added) await new Promise((r) => setTimeout(r, 100)); }
+    assert(added, `${title}: its verse was not added`);
+    const addedId = /\/media\/(lib4-[\w-]+?)\.\d+\.png/.exec(added)![1];
+    const mine = await sharp(Buffer.from(await fetch(origin + added).then((r) => r.arrayBuffer()))).raw().toBuffer();
+    const theirs = (await getMedia(addedId))!;
+    assert(mine.equals(await sharp(path.join(MEDIA, `${addedId}.${theirs.rev}.png`)).raw().toBuffer()), `${title}: the device and the server make the same verse`);
+  }
+  assert(!log.includes('Making the verse'), 'The device makes the second PDF\'s verses itself.');
+  step('kalams from the second PDF: found, 40 and 52 verses, made on the device like the server makes them');
+
   // 4. A PDF added on the device: two kalams found (one closed by its
   // ornament, one under its title box), the second in 9 verses.
   await page.locator('.my-pdfs input[type=file]').setInputFiles('tests/fixtures/library/two-kalams.pdf');

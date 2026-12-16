@@ -13,6 +13,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as mupdf from 'mupdf';
 import { ANALYZER, analyzePdf, readPage } from '../src/library/analyze';
+import { blockRequest, layout, spanOf } from '../src/library/geometry';
+import { cleanPixels } from '../src/library/ink';
+import { renderPixels } from '../src/library/render';
 
 const open = (file: string) => mupdf.Document.openDocument(readFileSync(file), 'application/pdf');
 const median = (a: number[]) => [...a].sort((p, q) => p - q)[a.length >> 1];
@@ -50,6 +53,20 @@ for (const [v, parts] of k.st.entries()) {
 const badges = Array.from({ length: kufa.countPages() }, (_, i) => readPage(mupdf, kufa, i).side).flat();
 assert.ok(library.x && library.x[0] <= Math.min(...badges.map((m) => m[2])), 'verse images include the badges');
 
+// Added to a booklet, every stanza is six evenly spaced rows and a stanza of
+// its own: the star beside rows two and three prints, but is not read as a
+// row and does not join the rows beside it (it once gave some stanzas seven
+// rows and scattered others into pieces with uneven gaps between verses).
+for (const [i, block] of layout(k, k.st.map((_, v) => v), spanOf(library)).entries()) {
+  const request = blockRequest(library, k, block);
+  const cleaned = await cleanPixels({ data: renderPixels(mupdf, kufa, request), width: request.width, height: request.height, channels: 3 }, {}, { marks: true });
+  const stanzas = new Set(cleaned.regions.map((r) => r.group)).size;
+  assert.equal(stanzas, block.placed.length, `image ${i + 1}: ${stanzas} stanzas found in ${block.placed.length}`);
+  assert.equal(cleaned.regions.length, stanzas * 6, `image ${i + 1}: ${cleaned.regions.length} rows in ${stanzas} stanzas of six`);
+  const pitches = cleaned.regions.slice(1).flatMap((r, j) => (r.group === cleaned.regions[j].group ? [r.center - cleaned.regions[j].center] : []));
+  assert.ok(Math.max(...pitches) < 1.08 * Math.min(...pitches), `image ${i + 1}: rows ${Math.min(...pitches).toFixed(0)} to ${Math.max(...pitches).toFixed(0)} px apart within a stanza`);
+}
+
 // ---- upright rules between half-lines ----
 const ha = open('references/HA_5mi Raat Majlis 1448h.pdf');
 const salam = readPage(mupdf, ha, 6);
@@ -57,4 +74,4 @@ const lines = salam.rows.filter((r) => r.kind === 'verse' && r.x1 - r.x0 > 300);
 assert.equal(lines.length, 11, `two-column salam: 11 lines, not ${lines.length} blocks`);
 assert.ok(salam.side.filter((m) => m[4]).length >= 2, 'the bars are found as rules');
 
-console.log('verify-analyze: badges, page numbers and rules read correctly');
+console.log('verify-analyze: badges, page numbers and rules read correctly; stanzas with badges clean into even rows');

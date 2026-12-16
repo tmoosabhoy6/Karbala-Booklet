@@ -108,32 +108,53 @@ const bandHeight = (b: ImageBlock) => median(b.regions?.map((r) => r.lineHeight)
 
 /**
  * One lettering size for the whole kalam. The screenshot with the most rows
- * sets the standard 34pt line; every other screenshot is matched to it by
- * line pitch (baseline-to-baseline), which follows the real font size even
- * when fonts differ in weight or ascender height. Ink height is the fallback.
- * Screenshots at the same capture zoom get exactly the same scale; no row is
- * ever sized on its own.
+ * sets the standard 34pt line. Every other screenshot is sized against it in
+ * the pixels it was taken in: each upload is cleaned and enlarged on its own
+ * (`hd`), by an amount that follows its own rows, so sizes compared after
+ * that enlargement drifted from verse to verse when each verse was its own
+ * screenshot (and a single row was sized by its own tallest letter).
+ *
+ * Screenshots taken at the same zoom print at exactly the same scale, and a
+ * screenshot counts as taken at another zoom (or set in another font) only
+ * when two measures of its lettering say so together, because each one alone
+ * wanders from verse to verse of one and the same screenshot: pen-stroke
+ * thickness by about 8%, line pitch (baseline to baseline) by about 10% with
+ * the marks that weigh a row up or down, the height of a row's ink by 20%
+ * and more with whichever letters the row has. It is then matched by stroke
+ * and pitch. No row is ever sized on its own.
  */
 export function kalamImageScales(kalam: Kalam): Map<string, number> {
   const blocks = kalam.blocks.filter((b): b is ImageBlock => b.kind === 'image' && !b.fixedWidthPt);
   const scales = new Map<string, number>();
   if (!blocks.length) return scales;
+  const hd = (b: ImageBlock) => (b.hd && b.hd > 0 ? b.hd : 1);
+  // Measured in the screenshot's own pixels, before any enlargement.
+  const ink = (b: ImageBlock) => bandHeight(b) / hd(b);
+  const pitchOf = (b: ImageBlock) => { const p = linePitch(rowsOf(b)); return p ? p / hd(b) : null; };
   const ref = blocks.reduce((a, b) => ((b.regions?.length ?? 1) > (a.regions?.length ?? 1) ? b : a));
-  const refPitch = linePitch(rowsOf(ref));
+  const refPitch = pitchOf(ref);
+  /** Both measures (as logs of ratios) say larger, or both smaller, each by at least its share. */
+  const together = (a: number, least: number, b: number, leastB: number) => a * b > 0 && Math.abs(a) >= Math.log(least) && Math.abs(b) >= Math.log(leastB);
   const relative = (b: ImageBlock) => {
-    const byHeight = bandHeight(ref) / bandHeight(b);
-    const pitch = linePitch(rowsOf(b));
-    let rel = byHeight;
-    if (refPitch && pitch) {
-      const byPitch = refPitch / pitch;
-      // Pitch also carries the source's line spacing; trust it only while it
-      // roughly agrees with the ink height.
-      if (Math.abs(byPitch / byHeight - 1) <= 0.3) rel = byPitch;
+    if (b === ref) return 1;
+    const byInk = Math.log(ink(ref) / ink(b));
+    const pitch = pitchOf(b);
+    const byPitch = refPitch && pitch ? Math.log(refPitch / pitch) : null;
+    const byStroke = ref.stroke && b.stroke ? Math.log(ref.stroke / b.stroke) : null;
+    if (byPitch !== null) {
+      // Another font or line spacing: rows clearly further apart and taller.
+      if (together(byPitch, 1.2, byInk, 1.08) && Math.abs(byPitch - byInk) <= Math.log(1.3)) return Math.exp(byStroke !== null && together(byStroke, 1.1, byPitch, 1.2) ? (byStroke + byPitch) / 2 : byPitch);
+      if (byStroke !== null) return together(byStroke, 1.1, byPitch, 1.06) || (Math.abs(byStroke) >= Math.log(1.2) && byStroke * byPitch > 0) ? Math.exp((byStroke + byPitch) / 2) : 1;
+      // Cleaned before strokes were measured: pitch, while it roughly agrees with the ink.
+      return Math.abs(byPitch) >= Math.log(1.13) && Math.abs(byPitch - byInk) <= Math.log(1.3) ? Math.exp(byPitch) : 1;
     }
-    return Math.abs(rel - 1) < 0.07 ? 1 : rel;
+    // A single row has no pitch, and few letters to measure: its strokes, when its ink agrees.
+    if (byStroke !== null) return together(byStroke, 1.18, byInk, 1.18) ? Math.exp(byStroke) : 1;
+    return Math.abs(byInk) >= Math.log(1.4) ? Math.exp(byInk) : 1;
   };
-  const base = TARGET_LINE_PT / bandHeight(ref);
-  const raw = blocks.map((b) => [b, base * relative(b)] as const);
+  // Points per pixel as taken; each image then prints at that over its own enlargement.
+  const base = TARGET_LINE_PT / ink(ref);
+  const raw = blocks.map((b) => [b, (base * relative(b)) / hd(b)] as const);
   // A screenshot too wide for the column shrinks the whole kalam, not itself.
   const fit = Math.min(1, ...raw.map(([b, scale]) => CONTENT_WIDTH / (b.width * scale * b.scale)));
   for (const [b, scale] of raw) scales.set(b.id, scale * fit * b.scale);

@@ -21,7 +21,7 @@ import { restorationJob, restorationStatus, startRestoration } from './restore';
 import { beforeOtherHeavyWork, heavyWaiting, heavyWork, whenHeavyWorkIsStuck } from './resources';
 import { validScript } from './lettering';
 import { durableStatus, ensureLocal, flushDurable, mirror, requireStorage, settled, squashHistory, startRepoSync, StorageUnavailable } from './durable';
-import { abortLibrary, closeLibrary, isLibraryMedia, libraryAvailable, libraryGeometry, libraryPage, libraryPlan, libraryPreview, librarySource } from './library';
+import { abortLibrary, closeLibrary, isLibraryMedia, libraryAvailable, libraryExtra, libraryGeometry, libraryPage, libraryPlan, libraryPreview, librarySource } from './library';
 
 const PORT = Number(process.env.PORT ?? 3001);
 // 0.0.0.0 when hosted (or to reach it from a phone on the same Wi-Fi).
@@ -144,6 +144,12 @@ app.get('/api/library/source.pdf', (req, res) => {
   const file = librarySource(), lib = libraryGeometry();
   if (!file || !lib) return res.status(404).send('The kalam library is not available on this server.');
   if (req.query.v === lib.sha) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.type('application/pdf').sendFile(file);
+});
+app.get('/api/library/extra.pdf', (req, res) => {
+  const file = libraryExtra(), lib = libraryGeometry();
+  if (!file || !lib?.extra) return res.status(404).send('This library has no second PDF.');
+  if (req.query.v === lib.extra.sha) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   res.type('application/pdf').sendFile(file);
 });
 app.get('/api/library/geometry', (req, res) => {

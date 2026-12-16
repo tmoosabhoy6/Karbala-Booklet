@@ -1269,6 +1269,31 @@ def finalize():
         # `c`: verses are chosen this many at a time (a couplet of two rows).
         index.append({'t': title, **({'a': aliases} if aliases else {}), 'k': k['kind'], 'g': k['group'],
                       'v': len(entry['st']), 'r': sum(k['rows']), **({'c': k['couplets']} if k.get('couplets') else {})})
+    # Kalams from other sources (tools/build_additions.py): one that replaces a
+    # library kalam takes its number and its place in the index, with its own
+    # verses in the new lettering (older ids name the same verses, so nothing
+    # is frozen for them); the others come after every other kalam. Their
+    # pages are in a second PDF, numbered on from this one's.
+    extra = None
+    try:
+        with open(os.path.join(OUT_SERVER, 'additions.json')) as f:
+            additions = json.load(f)
+    except FileNotFoundError:
+        additions = None
+    if additions:
+        first = len(fitz.open(SRC))
+        extra = {'source': additions['source'], 'sha': additions['sha'], 'first': first}
+        for a in additions['kalams']:
+            entry = {'st': [[[part[0] + first] + part[1:] for part in verse] for verse in a['st']],
+                     'lh': a['lh'], 'pitch': a['pitch'], 'tr': [a['tr'][0] + first] + a['tr'][1:]}
+            if 'replace' in a:
+                n = a['replace']
+                kalams[n] = entry
+                index[n] = {**{x: v for x, v in index[n].items() if x != 'c'}, 'v': len(entry['st']), 'r': a['rows']}
+            else:
+                kalams.append(entry)
+                index.append({'t': a['title'], **({'a': a['aliases']} if a.get('aliases') else {}), 'k': a['kind'], 'g': a['group'],
+                              'v': len(entry['st']), 'r': a['rows']})
     used = {part[0] for k in kalams for v in [k, k.get('l2') or {}, k.get('l3') or {}] for s in v.get('st', []) for part in s} | {k['tr'][0] for k in kalams}
     marks = {**{p: m for p, m in (before or {}).get('marks', {}).items() if int(p) in used},
              **{p: m for p, m in A['whiteouts'].items() if int(p) in used}}
@@ -1276,13 +1301,13 @@ def finalize():
         digest = hashlib.sha256(f.read()).hexdigest()[:16]
     # `build` changes with the geometry, so made images and cached previews of
     # an older build are never reused (server/library.ts libraryBuild).
-    build = hashlib.sha256(json.dumps([digest, kalams, marks], separators=(',', ':')).encode()).hexdigest()[:16]
-    lib = {'v': 4, 'source': 'references/Zikre Husain AS 1446.pdf', 'sha': digest, 'build': build, 'kalams': kalams, 'marks': marks}
+    build = hashlib.sha256(json.dumps([digest, kalams, marks] + ([extra['sha']] if extra else []), separators=(',', ':')).encode()).hexdigest()[:16]
+    lib = {'v': 4, 'source': 'references/Zikre Husain AS 1446.pdf', 'sha': digest, 'build': build, 'kalams': kalams, 'marks': marks, **({'extra': extra} if extra else {})}
     os.makedirs(OUT_PUBLIC, exist_ok=True)
     with open(os.path.join(OUT_SERVER, 'library.json'), 'w') as f:
         json.dump(lib, f, separators=(',', ':'), ensure_ascii=False)
     with open(os.path.join(OUT_PUBLIC, 'index.json'), 'w') as f:
-        json.dump({'v': 4, 'sha': digest, 'build': build, 'kalams': index}, f, separators=(',', ':'), ensure_ascii=False)
+        json.dump({'v': 4, 'sha': digest, 'build': build, **({'extra': extra['sha']} if extra else {}), 'kalams': index}, f, separators=(',', ':'), ensure_ascii=False)
     with open(os.path.join(OUT_PUBLIC, 'contents.json'), 'w') as f:
         json.dump(contents(Book(SRC), A['kalams']), f, separators=(',', ':'), ensure_ascii=False)
     print(len(kalams), 'kalams;', sum(1 for i in index if not i['t']), 'without a title', file=sys.stderr)

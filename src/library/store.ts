@@ -37,3 +37,5 @@ export const deleteMeta = (key: string) => run('meta', 'readwrite', (s) => { s.d
 
 /** The Zikre Husain PDF's key: its own digest, so a new edition is fetched again. */
 export const zhKey = (sha: string) => `zh:${sha}`;
+/** The library's second PDF (kalams in other lettering, added kalams). */
+export const zhExtraKey = (sha: string) => `zhx:${sha}`;

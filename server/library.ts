@@ -25,6 +25,7 @@ const load = (): Library | null => {
   try {
     library = JSON.parse(readFileSync(LIBRARY_FILE, 'utf8')) as Library;
     if (!existsSync(path.join(ROOT, library.source))) throw new Error(`${library.source} is missing`);
+    if (library.extra && !existsSync(path.join(ROOT, library.extra.source))) throw new Error(`${library.extra.source} is missing`);
   } catch (error) {
     console.error('Kalam library unavailable:', (error as Error).message);
     library = null;
@@ -36,6 +37,8 @@ export const libraryAvailable = () => !!load();
 export const libraryGeometry = () => load();
 /** The PDF the library renders from. */
 export const librarySource = () => { const lib = load(); return lib ? path.join(ROOT, lib.source) : null; };
+/** The PDF of kalams the main one does not have, or has in other lettering. */
+export const libraryExtra = () => { const lib = load(); return lib?.extra ? path.join(ROOT, lib.extra.source) : null; };
 /** What a library image is made from: the geometry and this renderer. An
  * image made by an older build is made again, under a new revision. */
 const RENDERER = 2;
@@ -58,7 +61,11 @@ const __name = (f) => f;
 const renderPixels = (${renderPixels.toString()});
 let doc;
 const ready = import(workerData.mupdf).then((mupdf) => {
-  doc = mupdf.Document.openDocument(require('node:fs').readFileSync(workerData.file), 'application/pdf');
+  const open = (file) => mupdf.Document.openDocument(require('node:fs').readFileSync(file), 'application/pdf');
+  const main = open(workerData.file);
+  // Pages from extra.first on are the second PDF's (src/library/geometry.ts joinedDocument).
+  const extra = workerData.extra && open(workerData.extra.file);
+  doc = extra ? { loadPage: (n) => (n >= workerData.extra.first ? extra.loadPage(n - workerData.extra.first) : main.loadPage(n)) } : main;
   return mupdf;
 });
 parentPort.on('message', async ({ id, request }) => {
@@ -80,7 +87,7 @@ function getWorker() {
   if (worker) return worker;
   const lib = load();
   if (!lib) throw new Error('The kalam library is not available on this server.');
-  const w = new Worker(WORKER, { eval: true, workerData: { file: path.join(ROOT, lib.source), mupdf: import.meta.resolve('mupdf') } });
+  const w = new Worker(WORKER, { eval: true, workerData: { file: path.join(ROOT, lib.source), extra: lib.extra ? { file: path.join(ROOT, lib.extra.source), first: lib.extra.first } : null, mupdf: import.meta.resolve('mupdf') } });
   w.on('message', (m: { id: number; data?: Uint8Array; error?: string }) => {
     const job = waiting.get(m.id);
     waiting.delete(m.id);

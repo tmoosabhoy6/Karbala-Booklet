@@ -4,7 +4,9 @@ A line-for-line Rust port of `cleanPixels` in `src/library/ink.ts`, the
 pixel-by-pixel ink cleaner shared by the server (screenshots) and the browser
 worker (library verses). It exists only to measure what a Rust/Wasm cleaner
 would gain. Nothing in the app uses it. Not ported: OCR, which is passed in as a
-callback, and user edits (`crop`, `erase`, `autoClean: false`).
+callback, user edits (`crop`, `erase`, `autoClean: false`), and two later
+additions to the cleaner that the benchmark's comparison does not read: the
+stroke-thickness measure and the stanza badges left out of the row measuring.
 
 ```bash
 cargo build --release --manifest-path tools/ink-wasm/Cargo.toml
