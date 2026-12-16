@@ -14,7 +14,8 @@
     "verify:durable": "npm run build && tsx tools/verify-durable.ts",
     "verify:sync": "tsx tools/verify-sync.ts",
     "verify:analyze": "tsx tools/verify-analyze.ts",
-    "verify:editor": "npm run build && tsx tools/verify-editor.ts"
+    "verify:editor": "npm run build && tsx tools/verify-editor.ts",
+    "bench:ink": "cargo build --release --manifest-path tools/ink-wasm/Cargo.toml && cargo build --release --manifest-path tools/ink-wasm/Cargo.toml --lib --target wasm32-unknown-unknown && tsx tools/bench-ink.ts"
   },
   "dependencies": {
     "@tesseract.js-data/ara": "^1.0.0",
