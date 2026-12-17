@@ -12,7 +12,7 @@ import { closeLibrary, libraryGeometry, libraryImage, libraryPlan } from '../ser
 const out = process.argv[2];
 if (out) await mkdir(out, { recursive: true });
 const lib = libraryGeometry();
-assert(lib?.extra, 'The library has no additions.');
+if (!lib?.extra) { console.log('The library takes no kalams from a second PDF: nothing to check.'); process.exit(0); }
 const additions = JSON.parse(await readFile('server/library/additions.json', 'utf8')) as { kalams: { replace?: number; title?: string; st: unknown[]; rows: number }[] };
 const index = JSON.parse(await readFile('public/library/index.json', 'utf8')) as { kalams: { t: string; v: number }[] };
 let added = lib.kalams.length - additions.kalams.filter((a) => a.replace === undefined).length;

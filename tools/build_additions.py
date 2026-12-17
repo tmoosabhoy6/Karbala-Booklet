@@ -15,6 +15,9 @@ paper, verse numbers and badges are left out, small pictures are enlarged and
 their soft edges sharpened (as server/ink.ts does for screenshots), and every
 verse of a kalam is brought to one lettering size by its line pitch.
 
+It takes none at present (`KALAMS` is empty): the tools to read a source are
+here, a reader for each new source is to be written with it.
+
 Needs PyMuPDF, numpy, scipy and Pillow:  python3 tools/build_additions.py
 `--sheets <folder>` also writes contact sheets of every verse, to check them.
 """
@@ -283,112 +286,6 @@ def revive(cover, pitch):
     return np.clip(ndi.gaussian_filter(out, 1.0), 0, 1)
 
 
-def scanned_verses(doc, erase=()):
-    """A booklet's verses, each three black rows and a red refrain row, three
-    to a photographed page. Left out: the stanza number beside each verse's
-    first rows, page numbers, notes written in the margin (`erase`: (page, x0,
-    y0, x1, y1) as fractions of the page), the page's border and whatever the
-    photograph caught beside the page. Returns the verses and the refrain's red."""
-    found, reds = [], []
-    for p in range(len(doc)):
-        rgb = page_pixels(doc, p)
-        for page, x0, y0, x1, y1 in erase:
-            if page == p:
-                h, w = rgb.shape[:2]
-                rgb[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)] = 255
-        angle = skew_of(photo_ink(rgb))
-        if angle:
-            rgb = ndi.rotate(rgb, angle, reshape=False, order=1, cval=255)
-        cover = photo_ink(rgb)
-        h, w = cover.shape
-        # Rows, read down the middle of the text column (the numbers and the
-        # margins are not there), and which of them are red.
-        xs = np.flatnonzero((cover > 0.3).sum(axis=0) > h * 0.02)
-        mid = slice(int(xs.min() + (xs.max() - xs.min()) * 0.38), int(xs.min() + (xs.max() - xs.min()) * 0.62))
-        a = rgb.astype(int)
-        red = (a[..., 0] - np.maximum(a[..., 1], a[..., 2]) > 40) & (cover > 0.3)
-        rows = [(r0, r1, centre_of(cover[:, mid], r0, r1), red[r0:r1, mid].sum() > 0.5 * (cover[r0:r1, mid] > 0.3).sum()) for r0, r1 in bands_of(cover[:, mid])]
-        pitch = pitch_of([r[2] for r in rows])
-        cover = revive(cover, pitch)
-        labels, boxes = components(cover > 0.25)
-        cy = np.array([(b[0].start + b[0].stop) / 2 for b in boxes])
-        cx = np.array([(b[1].start + b[1].stop) / 2 for b in boxes])
-        xm = (mid.start + mid.stop) / 2
-        x0s, x1s = np.array([b[1].start for b in boxes]), np.array([b[1].stop for b in boxes])
-        mass = ndi.sum(cover, labels, index=np.arange(1, len(boxes) + 1))
-        big = np.array([b[0].stop - b[0].start for b in boxes]) > pitch * 0.25
-        for i, row in enumerate(rows):
-            if not row[3] or i < 3 or any(r[3] for r in rows[i - 3:i]):
-                continue  # not a refrain under three black rows (the bismillah, the border)
-            verse = rows[i - 3:i + 1]
-            centres = np.array([r[2] for r in verse])
-            step = float(np.median(np.diff(centres)))
-            if np.abs(np.diff(centres) / step - 1).max() > 0.3:
-                raise SystemExit(f'page {p + 1}: uneven rows {np.round(centres)}')
-            # Lettering only: nothing taller than a row (the shadow down the
-            # page's edge, a thumb), nothing beyond the verse's rows.
-            tall = np.array([b[0].stop - b[0].start for b in boxes]) > step * 1.25
-            # A photographed page is rarely quite level: the rows are lines
-            # with one slope, found from the letters themselves.
-            slope = 0.0
-            for _ in range(4):
-                dy = cy[:, None] - (centres[None, :] + slope * (cx[:, None] - xm))
-                of = np.abs(dy).argmin(axis=1)
-                off = dy[np.arange(len(boxes)), of]
-                on = np.flatnonzero(~tall & big & (np.abs(off) < step * 0.3) & (cy > centres[0] - step) & (cy < centres[3] + step))
-                slope += float(np.polyfit(cx[on] - xm, off[on], 1, w=np.sqrt(mass[on]))[0]) if len(on) > 3 else 0.0
-            dy = cy[:, None] - (centres[None, :] + slope * (cx[:, None] - xm))
-            of = np.abs(dy).argmin(axis=1)
-            off = dy[np.arange(len(boxes)), of]
-            inside = ~tall & (dy[:, 0] > -step * 0.8) & (dy[:, 3] < step * 0.6)
-            # On its row's line: its middle close to the line, or, for a
-            # letter with a tall stem or a deep tail, a little further off.
-            level = (np.abs(off) < step * 0.2) | (big & (np.abs(off) < step * 0.38))
-            # The stanza number stands between the first two rows, to the
-            # left, with no letter of either row above or below it.
-            number = np.zeros(len(boxes), bool)
-            between = inside & (dy[:, 0] > step * 0.25) & (dy[:, 1] < -step * 0.25)
-            letters = np.flatnonzero(inside & level & ~between & (of < 2))
-            for c in np.flatnonzero(between):
-                if not ((x1s[letters] > x0s[c] - step * 0.4) & (x0s[letters] < x1s[c] + step * 0.4)).any():
-                    number[c] = True
-            keep = np.zeros(len(boxes), bool)
-            for r in range(4):
-                # The row's lettering: the heaviest run of ink on its line
-                # (a page number or a note in the margin stands apart from
-                # it), with the dots and vowel marks over and under it.
-                body = np.flatnonzero(inside & level & ~number & (of == r))
-                order = body[np.argsort(x0s[body])]
-                runs, end = [], -1e9
-                for c in order:
-                    if x0s[c] - end > step * 0.8:
-                        runs.append([])
-                    runs[-1].append(c)
-                    end = max(end, x1s[c])
-                run = max(runs, key=lambda cs: mass[cs].sum())
-                keep |= inside & ~number & (of == r) & (x1s > x0s[run].min() - step * 0.3) & (x0s < x1s[run].max() + step * 0.3)
-            # What is left out, for the build's report: anything sizeable is worth a look.
-            around = inside & ~keep & ~number & (x1s > x0s[keep].min()) & (x0s < x1s[keep].max())
-            dropped = float(mass[around].sum() / mass[keep].sum())
-            mask = ndi.binary_dilation(np.isin(labels, np.flatnonzero(keep) + 1), iterations=3)
-            ys, xs_ = np.nonzero(mask)
-            box = (slice(max(0, ys.min() - 40), ys.max() + 40), slice(max(0, xs_.min() - 40), xs_.max() + 40))
-            vc = np.where(mask, cover, 0)[box]
-            row_y = centres[3] + slope * (np.arange(w)[None, :] - xm)
-            refrain = (mask & (np.abs(np.arange(h)[:, None] - row_y) < step * 0.5))[box]
-            reds.append(np.median(a[box][refrain & red[box]], axis=0))
-            # Levelled, so its rows print straight.
-            turn = float(np.degrees(np.arctan(slope)))
-            if abs(turn) > 0.1:
-                vc = np.clip(ndi.rotate(vc, turn, reshape=False, order=1), 0, 1)
-                refrain = ndi.rotate(refrain.astype(np.uint8), turn, reshape=False, order=0) > 0
-            found.append((vc, refrain))
-            if dropped > 0.004:
-                print(f'  verse {len(found)} (page {p + 1}): {dropped:.1%} of the ink among its rows left out as not lettering', file=sys.stderr)
-    colour = np.median(reds, axis=0).astype(np.uint8)
-    return [Verse(np.zeros(vc.shape + (3,), np.uint8), vc, np.zeros(vc.shape, bool), refrain[..., None] * colour, firm=True) for vc, refrain in found]
-
-
 def mend(verses, target, box, source, from_box, anchor='left'):
     """A word the scan washed out past reading, set again from the same word
     where the same booklet prints it clearly in another verse. Verses count
@@ -431,33 +328,23 @@ def mend(verses, target, box, source, from_box, anchor='left'):
     t.band = float(np.median([b - a for a, b in t.bands]))
 
 
-def husaina(doc):
-    verses = scanned_verses(doc, erase=NOTES)
-    if len(verses) != 40:
-        raise SystemExit(f'Husaina Ya Husaina Ya Husaina: {len(verses)} verses found, expected 40')
-    # Words at the start of a first row, where glare took most of the ink:
-    # عجب (verse 12) as verse 39 opens with it, چهے (15) as verse 20's second
-    # row does, نبي (23) as verse 2 does.
-    mend(verses, 12, (0.885, 0, 1, 0.2), 39, (0.86, 0, 1, 0.2))
-    mend(verses, 15, (0.915, 0.03, 1, 0.25), 20, (0.885, 0.36, 1, 0.62))
-    mend(verses, 23, (0.9, 0, 1, 0.26), 2, (0.915, 0, 1, 0.27))
-    return verses
-
-
-# Notes written in the scan's margins: (page, x0, y0, x1, y1), fractions of the page.
-NOTES = []
-
-
-KALAMS = [
-    # Syedna Mufaddal Saifuddin TUS's marsiya of 1447 (سواري غم ني آوي كربلاء ما), named by its refrain.
-    {'title': 'Husaina Ya Husaina Ya Husaina', 'aliases': ['Sawari gham ni aavi Karbala ma', 'Ya Husaina Ya Husaina'], 'kind': 'marathi', 'group': 'Marasi',
-     'source': 'Husaina Ya Husaina Ya Husaina 1447.pdf', 'verses': husaina, 'rows': 4, 'title_row': 3},
-]
+# What the library takes: {'source': a file in references/additions/, 'verses':
+# a function that reads its verses, 'rows': the rows of each verse}, and either
+# 'replace': the number of the library kalam it takes the place of, or 'title',
+# 'aliases', 'kind' and 'group' for a kalam of its own.
+KALAMS = []
 
 
 # ---- the PDF -----------------------------------------------------------
 
 def build(sheets=None, only=None):
+    if not KALAMS:
+        # Nothing to take: the library has no second PDF.
+        for name in ('additions.pdf', 'additions.json'):
+            if os.path.exists(os.path.join(OUT, name)):
+                os.remove(os.path.join(OUT, name))
+        print('no additions', file=sys.stderr)
+        return
     out = fitz.open()
     entries = []
     for spec in KALAMS if only is None else [KALAMS[only]]:
