@@ -1280,7 +1280,8 @@ def finalize():
     # library kalam takes its number and its place in the index, with its own
     # verses in the new lettering (older ids name the same verses, so nothing
     # is frozen for them); the others come after every other kalam. Their
-    # pages are in a second PDF, numbered on from this one's.
+    # pages are in a second PDF, numbered on from this one's. `n`: the rows of
+    # each of its verses, which the cleaner is told (src/library/geometry.ts).
     extra = None
     try:
         with open(os.path.join(OUT_SERVER, 'additions.json')) as f:
@@ -1292,7 +1293,7 @@ def finalize():
         extra = {'source': additions['source'], 'sha': additions['sha'], 'first': first}
         for a in additions['kalams']:
             entry = {'st': [[[part[0] + first] + part[1:] for part in verse] for verse in a['st']],
-                     'lh': a['lh'], 'pitch': a['pitch'], 'tr': [a['tr'][0] + first] + a['tr'][1:]}
+                     'lh': a['lh'], 'pitch': a['pitch'], 'tr': [a['tr'][0] + first] + a['tr'][1:], 'n': a['n']}
             if 'replace' in a:
                 n = a['replace']
                 kalams[n] = entry

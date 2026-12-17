@@ -1,6 +1,6 @@
 # ink-wasm: benchmark of `cleanPixels` in Rust/Wasm
 
-A line-for-line Rust port of `cleanPixels` in `src/library/ink.ts`, the
+A line-for-line Rust port of `cleanPixels` in `src/library/ink.ts` (without its later `rows` option, which the benchmark does not use), the
 pixel-by-pixel ink cleaner shared by the server (screenshots) and the browser
 worker (library verses). It exists only to measure what a Rust/Wasm cleaner
 would gain. Nothing in the app uses it. Not ported: OCR, which is passed in as a

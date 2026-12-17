@@ -85,7 +85,7 @@ async function preview(s: Source, n: number, what: 'title' | [number, number]) {
  * untouched render as the original. */
 async function make(s: Source, request: RenderRequest, continues: boolean, own: boolean): Promise<MadeVerse> {
   const rgb = await draw(s, request);
-  const { image, openingImage, ...geometry } = await cleanPixels({ data: rgb, width: request.width, height: request.height, channels: 3 }, {}, { marks: own });
+  const { image, openingImage, ...geometry } = await cleanPixels({ data: rgb, width: request.width, height: request.height, channels: 3 }, {}, { marks: own, rows: request.rows });
   const [png, opening, original] = await Promise.all([
     encodePng(image.data, image.width, image.height, 4),
     encodePng(openingImage.data, openingImage.width, openingImage.height, 4),

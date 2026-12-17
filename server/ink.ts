@@ -120,12 +120,13 @@ async function enhance(result: InkGeometry & { image: Pixels }): Promise<{ geome
   return { geometry, image: { data: out, width: W, height: H, channels: 4 }, opening: { data: navy, width: opening.w, height: opening.h, channels: 4 } };
 }
 
-export async function cleanScreenshot(input: Buffer, edits: Edits = {}, options: { ocr?: boolean; marks?: boolean; enhance?: boolean; known?: Recognized } = {}): Promise<InkResult> {
+export async function cleanScreenshot(input: Buffer, edits: Edits = {}, options: { ocr?: boolean; marks?: boolean; enhance?: boolean; known?: Recognized; rows?: number[] } = {}): Promise<InkResult> {
   const { data, info } = await sharp(input, { limitInputPixels: 20_000_000 }).rotate().flatten({ background: '#fff' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const source: Pixels = { data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength), width: info.width, height: info.height, channels: 3 };
   const cleaned = await cleanPixels(source, edits, {
     marks: options.marks,
     known: options.known,
+    rows: options.rows,
     recognize: options.ocr !== false ? async (white) => recognize(await encode(white)) : undefined,
   });
   const { image, openingImage, ...geometry } = cleaned;

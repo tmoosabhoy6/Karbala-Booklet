@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import sharp from 'sharp';
 import { cleanScreenshot } from '../server/ink';
-import { closeLibrary, libraryGeometry, libraryImage, libraryPlan } from '../server/library';
+import { closeLibrary, libraryGeometry, libraryImage, libraryPlan, libraryRows } from '../server/library';
 
 const out = process.argv[2];
 if (out) await mkdir(out, { recursive: true });
@@ -16,7 +16,7 @@ if (!lib?.extra) { console.log('The library takes no kalams from a second PDF: n
 const additions = JSON.parse(await readFile('server/library/additions.json', 'utf8')) as { kalams: { replace?: number; title?: string; st: unknown[]; rows: number }[] };
 const index = JSON.parse(await readFile('public/library/index.json', 'utf8')) as { kalams: { t: string; v: number }[] };
 let added = lib.kalams.length - additions.kalams.filter((a) => a.replace === undefined).length;
-const clean = async (id: string) => cleanScreenshot(await libraryImage(id, { keepOpen: true }), {}, { ocr: false, marks: false, enhance: false });
+const clean = async (id: string) => cleanScreenshot(await libraryImage(id, { keepOpen: true }), {}, { ocr: false, marks: false, enhance: false, rows: libraryRows(id) });
 try {
   for (const a of additions.kalams) {
     const n = a.replace ?? added++;

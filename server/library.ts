@@ -145,6 +145,12 @@ export const libraryContinues = (id: string) => {
   try { return blockOfId(id).block.continues; } catch { return false; }
 };
 
+/** Where the rows of a library image are (px), when its kalam knows them:
+ * the cleaner is told, as the browser's worker tells it (src/library/worker.ts). */
+export const libraryRows = (id: string) => {
+  try { const { lib, k, block } = blockOfId(id); return blockRequest(lib, k, block).rows; } catch { return undefined; }
+};
+
 /** The image a library media id stands for, ready for the screenshot cleaner. */
 export async function libraryImage(id: string, options: { keepOpen?: boolean } = {}): Promise<Buffer> {
   const { lib, k, block } = blockOfId(id);

@@ -95,6 +95,38 @@ try {
   assert.deepEqual(made.regions, meta.regions, 'Same rows and stanzas.');
   step('device-made verse is pixel-identical to the server-made one');
 
+  // 3b. Kalams the library takes from its second PDF (additions.pdf): found
+  // by search like any other, previews and verses made on the device, the
+  // same pixels and the same rows as the server's. Fulk al-Husain is in Zikre
+  // Husain too, and prints in the other source's lettering; the three others
+  // are not in it at all. Each verse is its rows and nothing else: Fuzto
+  // fawzan's two (the meaning under each verse is not taken), Husaina's four.
+  const seen: string[] = [src];
+  for (const [typed, title, count, rows] of [['husaina ya husaina ya', 'Husaina Ya Husaina Ya Husaina', 40, 4], ['fulkul husain', 'Fulk al-Husain bi Karbala', 52, 6],
+    ['fuzto fawzan', 'Fuzto fawzan iz unaadi Ya Ali', 33, 2], ['kufa ma ek roz', 'Kufa ma ek roz tha Sardar-e-Awsiya', 15, 6]] as const) {
+    await search.fill(typed);
+    await page.locator('.lib-results li', { hasText: title }).first().click();
+    await page.waitForSelector('.verse-list li');
+    assert.equal(await page.locator('.verse-list li').count(), count, `${title}: ${count} verses`);
+    await page.waitForFunction(() => document.querySelector('.verse-list img')?.getAttribute('src')?.startsWith('blob:'), null, { timeout: 30_000 });
+    const thumbs = () => page.locator('.kalam img.thumb[src*="/media/lib4-"]').evaluateAll((imgs) => imgs.map((i) => (i as HTMLImageElement).getAttribute('src')!));
+    seen.push(...await thumbs());
+    await page.locator('.verse-list li').nth(1).click();
+    await page.locator('.verse-foot .primary').click();
+    let added: string | undefined;
+    for (let i = 0; i < 600 && !added; i++) { added = (await thumbs()).find((u) => !seen.includes(u)); if (!added) await new Promise((r) => setTimeout(r, 100)); }
+    assert(added, `${title}: its verse was not added`);
+    const addedId = /\/media\/(lib4-[\w-]+?)\.\d+\.png/.exec(added)![1];
+    const theirs = await fetch(`${origin}/api/media/${addedId}?existing=1`).then((r) => r.json());
+    assert.equal(theirs.regions.length, rows, `${title}: a verse of ${rows} rows (the device found ${theirs.regions.length})`);
+    const mine = await sharp(Buffer.from(await fetch(origin + added).then((r) => r.arrayBuffer()))).raw().toBuffer();
+    const remade = (await getMedia(addedId))!;
+    assert(mine.equals(await sharp(path.join(MEDIA, `${addedId}.${remade.rev}.png`)).raw().toBuffer()), `${title}: the device and the server make the same verse`);
+    assert.deepEqual(remade.regions, theirs.regions, `${title}: the device and the server find the same rows`);
+  }
+  assert(!log.includes('Making the verse'), 'The device makes the second PDF\'s verses itself.');
+  step('kalams from the second PDF: found, 40, 52, 33 and 15 verses, made on the device like the server makes them');
+
   // 4. A PDF added on the device: two kalams found (one closed by its
   // ornament, one under its title box), the second in 9 verses.
   await page.locator('.my-pdfs input[type=file]').setInputFiles('tests/fixtures/library/two-kalams.pdf');

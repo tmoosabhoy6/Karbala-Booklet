@@ -403,10 +403,41 @@ function splitMergedRows(alpha: Uint8Array, W: number, bands: [number, number][]
   }
   return out;
 }
+/** Rows whose places are known (a library kalam that says how many rows each
+ * of its verses has, geometry.ts layout): one band to each, cut from the next
+ * at the emptiest row about halfway between the two. The ink's own profile
+ * cannot tell two rows whose letters reach into each other from one tall
+ * row (and with every row of a verse joined so, no row is left to compare
+ * with), nor a row of large vowel marks from a row of letters. Each band
+ * comes with its row's given centre: the kalam's one line pitch exactly,
+ * where the middle of a row's ink wanders with the letters it holds. */
+function knownRows(alpha: Uint8Array, W: number, H: number, centres: number[]): [number, number, number][] {
+  const count = (y: number) => { let n = 0; for (let x = 0; x < W; x++) if (alpha[y * W + x] > 55) n++; return n; };
+  const cuts = [0];
+  for (let i = 1; i < centres.length; i++) {
+    const mid = (centres[i - 1] + centres[i]) / 2, reach = (centres[i] - centres[i - 1]) * 0.25;
+    let best = -1, least = Infinity;
+    for (let y = Math.max(cuts[cuts.length - 1] + 1, Math.ceil(mid - reach)); y <= Math.min(H - 1, Math.floor(mid + reach)); y++) {
+      const n = count(y);
+      if (n < least || (n === least && Math.abs(y - mid) < Math.abs(best - mid))) { least = n; best = y; }
+    }
+    cuts.push(best < 0 ? Math.min(H, Math.max(cuts[cuts.length - 1], Math.round(mid))) : best);
+  }
+  cuts.push(H);
+  const need = Math.max(2, W * 0.0015);
+  const out: [number, number, number][] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    let a = -1, b = -1;
+    for (let y = cuts[i]; y < cuts[i + 1]; y++) if (count(y) >= need) { if (a < 0) a = y; b = y + 1; }
+    if (a >= 0) out.push([a, b, centres[i]]);
+  }
+  return out;
+}
 /** `marks: false` skips the margin-number and dashed-line passes: library
  * verses come from the PDF with those already removed exactly, and the
- * guesswork can only cost them lettering. */
-export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { recognize?: Recognizer; marks?: boolean; known?: Recognized } = {}): Promise<InkPixels> {
+ * guesswork can only cost them lettering. `rows`: the centre of every row
+ * (px of the source), for a library verse whose kalam knows its rows. */
+export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { recognize?: Recognizer; marks?: boolean; known?: Recognized; rows?: number[] } = {}): Promise<InkPixels> {
   // RGB on white (an RGBA source is flattened onto white first).
   const info = { width: source.width, height: source.height };
   let data = source.data;
@@ -512,6 +543,12 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
   }
   measureWithoutBadges(); // page numbers found by OCR are gone from the ink now
   bands = splitMergedRows(lines, W, findBands(lines, W, H));
+  const given = (options.rows ?? []).map((y) => y - crop.y).filter((y) => y >= 0 && y < H);
+  const givenCentre = new Map<number, number>(); // a known row's first line → its centre
+  if (given.length) {
+    const known = knownRows(lines, W, H, given);
+    if (known.length) bands = known.map(([a, b, c]) => { givenCentre.set(a, c); return [a, b]; });
+  }
   // Row detection controls pagination, not which pixels are allowed to exist.
   // Erasing everything outside detected rows destroyed isolated Urdu dots.
   const bounds = box(alpha, W, H);
@@ -520,14 +557,15 @@ export async function cleanPixels(source: Pixels, edits: Edits = {}, options: { 
   const t = clampRect({ x: bounds.x - padding, y: bounds.y - padding, w: bounds.w + padding * 2, h: bounds.h + padding * 2 }, W, H);
   const image = makeImage(false, t);
   // A band split at an empty valley can keep no ink of its own: not a row.
-  const finalBands = bands.map(([a, b]) => [Math.max(0, a - t.y), Math.min(t.h, b - t.y)] as [number, number])
-    .filter(([a, b]) => b > a && box(lines, W, H, a + t.y, b + t.y));
+  const kept = bands.map(([a, b]) => ({ band: [Math.max(0, a - t.y), Math.min(t.h, b - t.y)] as [number, number], given: givenCentre.get(a) }))
+    .filter(({ band: [a, b] }) => b > a && box(lines, W, H, a + t.y, b + t.y));
+  const finalBands = kept.map((k) => k.band);
   // Ink too thin for any row (a lone hairline): nothing that prints as a verse.
   if (!finalBands.length) throw new Error('No complete text found. Try a screenshot containing a complete verse.');
   // Stanza breaks come only from the source's own spacing: a baseline pitch
   // clearly above the screenshot's normal line pitch. Uniformly spaced rows
   // stay one group; rows are never paired up artificially.
-  const centres = finalBands.map(([a, b]) => centre(lines, W, a + t.y, b + t.y) - t.y);
+  const centres = kept.map(({ band: [a, b], given }) => (given ?? centre(lines, W, a + t.y, b + t.y)) - t.y);
   const pitches = centres.slice(1).map((c, i) => c - centres[i]);
   const sortedPitches = [...pitches].sort((p, q) => p - q);
   const basePitch = pitches.length >= 2 ? sortedPitches[Math.floor((sortedPitches.length - 1) / 4)] : Infinity;

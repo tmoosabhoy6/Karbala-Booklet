@@ -13,8 +13,11 @@ export type Part = [number, number, number, number, number];
 export interface Verses { st: Part[][]; g?: number[]; o?: number }
 /** `l3`, `l2`: the verses of library versions 3 and 2, when they differ
  * (booklets made with their ids keep the verses they chose; without `l2`,
- * version 2 numbered them as version 3 did). */
-export interface LibraryKalam extends Verses { lh: number; pitch: number; tr: [number, number, number, number, number]; l2?: Verses; l3?: Verses }
+ * version 2 numbered them as version 3 did). `n`: every verse of the kalam is
+ * one part of this many rows, evenly spaced from its first row to its last
+ * (a kalam from another source, tools/build_additions.py): the cleaner is
+ * told where the rows are and does not have to find them in the ink. */
+export interface LibraryKalam extends Verses { lh: number; pitch: number; tr: [number, number, number, number, number]; l2?: Verses; l3?: Verses; n?: number }
 /** Per page: whiteouts, full-width zones, tints, `d`: text objects to
  * leave out (the shadow layers under lettering: [x0, y0, x1, y1, r, g, b,
  * glyphs, first glyph's x, y]) and `b`: title boxes [x0, y0, x1, y1] whose
@@ -76,7 +79,8 @@ const MAX_PIXELS = 10_000_000;
 export const spanOf = (lib: Pick<Library, 'x'>): [number, number] => lib.x ?? [18, 594];
 
 export interface Placed { part: Part; dy: number }
-export interface Block { placed: Placed[]; height: number; continues: boolean }
+/** `rows`: the centre of every row in the block (points), where the kalam knows them (`n`). */
+export interface Block { placed: Placed[]; height: number; continues: boolean; rows?: number[] }
 
 /** Chosen verses as stanzas to print, each a list of parts. Chosen verses of
  * the same group `g` (single rows of one run: a ghazal, couplet after couplet)
@@ -110,7 +114,7 @@ function stanzasOf(k: Verses, verses: number[]): Part[][] {
  * block continues in the next, marked `continues`). Inside a block a stanza's
  * pieces from consecutive pages join at its own line pitch; stanzas are kept a
  * clear stanza gap apart, which the cleaner reads as the stanza break. */
-export function layout(k: Verses & { lh: number; pitch: number }, verses: number[], span: [number, number] = [18, 594]): Block[] {
+export function layout(k: Verses & { lh: number; pitch: number; n?: number }, verses: number[], span: [number, number] = [18, 594]): Block[] {
   const z = zoomOf(k);
   const maxH = MAX_PIXELS / ((span[1] - span[0]) * z * z); // in points
   const blocks: Block[] = [];
@@ -136,6 +140,10 @@ export function layout(k: Verses & { lh: number; pitch: number }, verses: number
       c.placed.push({ part, dy });
       c.height = dy + h;
     });
+  }
+  const n = k.g ? 0 : k.n ?? 0;
+  if (n > 0) for (const b of blocks) {
+    b.rows = b.placed.flatMap(({ part, dy }) => Array.from({ length: n }, (_, i) => dy + part[3] - part[1] + (n > 1 ? (i * (part[4] - part[3])) / (n - 1) : 0)));
   }
   return blocks;
 }
@@ -163,14 +171,15 @@ export function blockOf(lib: Library, id: string): { k: LibraryKalam; block: Blo
   const verses: Verses = version >= lib.v ? k : version === 3 ? k.l3 ?? k : k.l2 ?? k.l3 ?? k;
   const offset = version === 1 ? verses.o ?? k.o ?? 0 : 0;
   const chosen = decodeVerses(m[3], verses.st.length).map((v) => (m[3] === 'all' ? v : v + offset));
-  const block = layout({ ...verses, lh: k.lh, pitch: k.pitch }, chosen, spanOf(lib))[Number(m[4])];
+  const block = layout({ ...verses, lh: k.lh, pitch: k.pitch, n: verses === k ? k.n : undefined }, chosen, spanOf(lib))[Number(m[4])];
   if (!block) throw new Error('No such part of the kalam.');
   return { k, block };
 }
 
 /** One render: crops of PDF pages placed into one image. */
 export interface RenderJob { page: number; x0: number; y0: number; x1: number; y1: number; dy: number; marks: Marks }
-export interface RenderRequest { jobs: RenderJob[]; width: number; height: number; zoom: number }
+/** `rows`: the centre of every row in the image (px), where the kalam knows them. */
+export interface RenderRequest { jobs: RenderJob[]; width: number; height: number; zoom: number; rows?: number[] }
 
 /** What to render for a block, at the kalam's print zoom. */
 export function blockRequest(lib: Library, k: LibraryKalam, block: Block, zoom = zoomOf(k)): RenderRequest {
@@ -178,6 +187,7 @@ export function blockRequest(lib: Library, k: LibraryKalam, block: Block, zoom =
   return {
     jobs: block.placed.map(({ part, dy }) => ({ page: part[0], x0, y0: part[1], x1, y1: part[2], dy, marks: lib.marks[part[0]] ?? {} })),
     width: Math.ceil((x1 - x0) * zoom), height: Math.ceil(block.height * zoom) + 2, zoom,
+    ...(block.rows ? { rows: block.rows.map((y) => y * zoom) } : {}),
   };
 }
 

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { cleanScreenshot, Edits, PROCESSOR_VERSION, Region } from './ink';
 import type { Recognized } from '../src/library/ink';
 import { heavyWork } from './resources';
-import { isLibraryMedia, libraryBuild, libraryContinues, libraryGeometry, libraryImage } from './library';
+import { isLibraryMedia, libraryBuild, libraryContinues, libraryGeometry, libraryImage, libraryRows } from './library';
 import { ensureLocal, forget, mirror, storedNames } from './durable';
 import { BLOCK_GEOMETRY, type Block, type Booklet, type Defaults, type MediaMeta as BrowserMediaMeta } from '../src/booklet/model';
 
@@ -91,7 +91,7 @@ function writeProcessed(id: string, original: Buffer, edits: Edits, rev: number,
 export async function cleanMedia(id: string, original: Buffer, edits: Edits, rev: number, restoration?: MediaMeta['restoration'], known?: Recognized) {
   // Built-in pages and library verses need no OCR: no page numbers to find,
   // and the fihrist shows their own opening words.
-  const { png, openingPng, ...geometry } = await cleanScreenshot(original, edits, { ocr: !id.startsWith('fixed-') && !isLibraryMedia(id) && !restoration, marks: !isLibraryMedia(id), enhance: !isLibraryMedia(id), known });
+  const { png, openingPng, ...geometry } = await cleanScreenshot(original, edits, { ocr: !id.startsWith('fixed-') && !isLibraryMedia(id) && !restoration, marks: !isLibraryMedia(id), enhance: !isLibraryMedia(id), known, rows: isLibraryMedia(id) ? libraryRows(id) : undefined });
   // A 50% tracing threshold erased faint hairlines and small dots. Export the
   // antialiased ink itself, including high-resolution generated drafts.
   const meta: MediaMeta = { id, rev, ...geometry, edits, restoration, processorVersion: PROCESSOR_VERSION, format: 'png', openingImage: !!openingPng };
