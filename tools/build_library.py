@@ -1226,6 +1226,13 @@ def finalize():
             before = json.load(f)
     except FileNotFoundError:
         before = None
+    # This PDF's kalams in it. Kalams it took from other sources (on its second
+    # PDF's pages, tools/build_additions.py) come after them and are no part
+    # of this count; one that took a kalam's place holds none of its verses.
+    second = ((before or {}).get('extra') or {}).get('first')
+    olds = [None if second is not None and k['st'][0][0][0] >= second else k for k in before['kalams']] if before else []
+    while olds and olds[-1] is None:
+        olds.pop()
     kalams, index = [], []
     for k in A['kalams']:
         if k.get('row'):
@@ -1247,7 +1254,7 @@ def finalize():
         # this replaces, so a booklet keeps exactly the verses it chose:
         # `l3` version 3's, `l2` version 2's (`o`: what version 1 ids leave out).
         # (Kalams are only ever added at the end, so earlier ones keep their place.)
-        prev = before['kalams'][len(kalams)] if before and len(kalams) < len(before['kalams']) <= len(A['kalams']) else None
+        prev = olds[len(kalams)] if len(kalams) < len(olds) else None
         if prev:
             own = lambda e, keys=('st', 'g'): {x: e[x] for x in keys if x in e}
             l3 = prev.get('l3') if before['v'] >= 4 else None
