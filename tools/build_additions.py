@@ -232,66 +232,6 @@ def slide_pictures(doc, page):
     return out
 
 
-def ya_sayyid(doc):
-    """Slides 2-52, the picture at the top right: verses 1-51. The verse's
-    number stands alone above its first row and is left out."""
-    verses = []
-    for p in range(1, 52):
-        _, rgb = next(x for x in slide_pictures(doc, p) if x[0][0] > 450 and x[0][1] < 270)
-        cover, coloured = ink_of(rgb, False)
-        rows = bands_of(cover)
-        if len(rows) < 5:
-            raise SystemExit(f'Ya Sayyid al-Shuhada, slide {p + 1}: {len(rows)} rows, expected the number and four rows')
-        centres = [centre_of(cover, a, b) for a, b in rows[-4:]]
-        pitch = pitch_of(centres)
-        labels, boxes = components(cover > 0.25)
-        for i, box in enumerate(boxes):
-            if (box[0].start + box[0].stop) / 2 < centres[0] - pitch * 0.62:
-                cover[labels == i + 1] = 0
-        cover[:int(centres[0] - pitch * 0.62)][cover[:int(centres[0] - pitch * 0.62)] < 0.5] = 0
-        verses.append(Verse(rgb, cover, coloured))
-    return verses
-
-
-def fulk(doc):
-    """Slides 2-53, the picture at the top left: verses 1-52."""
-    verses = []
-    for p in range(1, 53):
-        _, rgb = next(x for x in slide_pictures(doc, p) if x[0][0] < 450 and x[0][1] < 270)
-        verses.append(Verse(rgb, *ink_of(rgb, False)))
-    # Verse 14: a speaker icon pasted on the slide hides half of the هُ of
-    # اَبَاهُ; it is set again from the هُ of مَوْلَاهُ in verse 15. (Verse 27's
-    # كَوْكَبٍ has the same icon over the join of its second ك, and no other
-    # كَوْكَبٍ to mend it from: there the icon alone is taken off.)
-    mend(verses, 14, (0.495, 0.525, 0.525, 0.615), 15, (0.452, 0.355, 0.478, 0.435), anchor='right')
-    return verses
-
-
-def zikr(doc):
-    """Slides 2-33, the picture below: verses 1-32 (later slides repeat them).
-    The red drop with the verse's number in it is left out."""
-    verses = []
-    for p in range(1, 33):
-        _, rgb = next(x for x in slide_pictures(doc, p) if x[0][1] > 270)
-        cover, coloured = ink_of(rgb, True)
-        a = rgb.astype(int)
-        red = (cover > 0.25) & (a[..., 0] - np.maximum(a[..., 1], a[..., 2]) > 60)
-        rows = bands_of(cover)
-        pitch = pitch_of([centre_of(cover, r0, r1) for r0, r1 in rows])
-        labels, boxes = components(ndi.binary_closing(red, structure=np.ones((3, 3))))
-        found = 0
-        for i, box in enumerate(boxes):
-            h, w = box[0].stop - box[0].start, box[1].stop - box[1].start
-            filled = ndi.binary_fill_holes(labels[box] == i + 1).sum() / (h * w)
-            if pitch * 0.25 <= h <= pitch * 0.9 and 0.5 <= w / h <= 1.6 and filled >= 0.6 and box[0].stop < rows[-1][0] + pitch * 0.2:
-                cover[max(0, box[0].start - 3):box[0].stop + 3, max(0, box[1].start - 3):box[1].stop + 3] = 0
-                found += 1
-        if found != 1:
-            raise SystemExit(f'Zikr al-Husain, slide {p + 1}: {found} number badges found, expected one')
-        verses.append(Verse(rgb, cover, coloured & (cover > 0)))
-    return verses
-
-
 # ---- a booklet photographed page by page -------------------------------
 
 def page_pixels(doc, p):
@@ -509,9 +449,6 @@ NOTES = []
 
 
 KALAMS = [
-    {'replace': 0, 'source': 'Ya Sayyid al-Shuhada, Fulk al-Husain, Zikr al-Husain.pdf', 'verses': ya_sayyid, 'rows': 4},
-    {'replace': 1, 'source': 'Ya Sayyid al-Shuhada, Fulk al-Husain, Zikr al-Husain.pdf', 'verses': fulk, 'rows': 6},
-    {'replace': 2, 'source': 'Ya Sayyid al-Shuhada, Fulk al-Husain, Zikr al-Husain.pdf', 'verses': zikr, 'rows': 5},
     # Syedna Mufaddal Saifuddin TUS's marsiya of 1447 (سواري غم ني آوي كربلاء ما), named by its refrain.
     {'title': 'Husaina Ya Husaina Ya Husaina', 'aliases': ['Sawari gham ni aavi Karbala ma', 'Ya Husaina Ya Husaina'], 'kind': 'marathi', 'group': 'Marasi',
      'source': 'Husaina Ya Husaina Ya Husaina 1447.pdf', 'verses': husaina, 'rows': 4, 'title_row': 3},
